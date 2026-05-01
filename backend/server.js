@@ -11,12 +11,18 @@ const threatRoutes = require('./routes/threatRoutes');
 
 const app = express();
 const server = http.createServer(app);
+
+// Render automatically sets a PORT env variable. 
+// We must use it, otherwise the server will crash.
+const PORT = process.env.PORT || config.port || 5000;
+
 const io = new Server(server, {
-    cors: { origin: config.corsOrigin }
+    cors: { origin: config.corsOrigin || "*" }
 });
 
-app.use(cors({ origin: config.corsOrigin }));
+app.use(cors({ origin: config.corsOrigin || "*" }));
 app.use(express.json());
+
 app.use((req, res, next) => {
     const startedAt = Date.now();
     res.on('finish', () => {
@@ -31,24 +37,33 @@ app.use((req, res, next) => {
     next();
 });
 
-io.on('connection', () => {
+io.on('connection', (socket) => {
     console.log('A user connected to SOC Monitor');
 });
 
 app.use('/api/auth', authRoutes);
 app.use('/api/threats', threatRoutes);
+
 app.get('/api/health', (req, res) => {
     res.json({
         status: 'ok',
-        env: config.nodeEnv,
+        env: config.nodeEnv || 'production',
         uptimeSeconds: Math.round(process.uptime()),
         timestamp: new Date().toISOString()
     });
 });
 
-mongoose.connect(config.mongoUri).then(() => {
-    console.log('[DATABASE] Connected Successfully');
-    server.listen(config.port, () => console.log(`Server running on port ${config.port}`));
-}).catch((err) => {
-    console.error('DB Connection Error:', err);
-});
+// Database connection with error handling for deployment
+mongoose.connect(config.mongoUri)
+    .then(() => {
+        console.log('[DATABASE] Connected Successfully');
+        // '0.0.0.0' tells the server to listen on all available network interfaces
+        server.listen(PORT, '0.0.0.0', () => {
+            console.log(`Server running on port ${PORT}`);
+        });
+    })
+    .catch((err) => {
+        console.error('DB Connection Error:', err.message);
+        // If DB fails, we exit so Render knows the deployment failed
+        process.exit(1); 
+    });
